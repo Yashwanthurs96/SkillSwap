@@ -1,0 +1,266 @@
+rules_version = '2';
+// SkillSwap security rules (multi-college), version 3:
+// adds SkillSwap-password accounts that need a coordinator's approval.
+// Paste into Firebase console > Firestore Database > Rules > Publish.
+// Keep COLLEGES, COORDS and GUIDES the same as in js/config.js.
+// Extra coordinators and guides added on the Admin > Team page are
+// saved in staff/<college> and are checked here too.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // email domain -> college id
+    function COLLEGES() {
+      return {
+        'sjbit.edu.in': 'sjbit',
+        'rnsit.ac.in': 'rnsit',
+        'bnmit.in': 'bnmit',
+        'bmsce.ac.in': 'bmsce',
+        'rvce.edu.in': 'rvce'
+      };
+    }
+    // college id -> main coordinator emails (small letters only)
+    function COORDS() {
+      return {
+        'sjbit': ['adm25cse9010@sjbit.edu.in', 'adm25cse9032@sjbit.edu.in',
+                  'adm25cse9410@sjbit.edu.in', 'adm25cse9379@sjbit.edu.in']
+      };
+    }
+    // college id -> main guide emails (see individual partner ratings)
+    function GUIDES() {
+      return { 'sjbit': ['manjulahs@sjbit.edu.in'] };
+    }
+
+    // Student email format for SkillSwap-password accounts (small letters):
+    // adm + year + branch (3 to 5 letters) + serial number, e.g. adm25cse9010@sjbit.edu.in
+    // Add next year's number here each year, e.g. (25|26|27).
+    function STUDENT_EMAIL() {
+      return { 'sjbit': '^adm(25|26)[a-z]{3,5}[0-9]{3,5}@sjbit[.]edu[.]in$' };
+    }
+    function studentFormat(e) { return e.matches(STUDENT_EMAIL().get(myCollege(), '^.+$')); }
+    function path(col, id) { return /databases/$(database)/documents/$(col)/$(id); }
+    function email() { return request.auth.token.email.lower(); }
+    function myCollege() { return COLLEGES().get(email().split('@')[1], null); }
+    // Any signed-in college account (also one still waiting for approval)
+    function basic() {
+      return request.auth != null && request.auth.token.email is string && myCollege() != null;
+    }
+    // Signed in with the college Microsoft account, or a verified email
+    function strongAuth() {
+      return request.auth.token.firebase.sign_in_provider != 'password' || request.auth.token.email_verified == true;
+    }
+    // A SkillSwap-password account that a coordinator has approved
+    function approvedUser() {
+      return studentFormat(email()) && exists(path('approved', request.auth.uid))
+        && get(path('approved', request.auth.uid)).data.email == email();
+    }
+    function signedIn() { return basic() && (strongAuth() || approvedUser()); }
+    function hasStaff() { return exists(path('staff', myCollege())); }
+    function staff() { return get(path('staff', myCollege())).data; }
+    // Password accounts can never be coordinators or guides
+    function isCoord() {
+      return basic() && strongAuth() && (email() in COORDS().get(myCollege(), [])
+        || (hasStaff() && email() in staff().get('coordinators', [])));
+    }
+    function isGuide() {
+      return basic() && strongAuth() && (email() in GUIDES().get(myCollege(), [])
+        || (hasStaff() && email() in staff().get('guides', [])));
+    }
+    // colleges with no coordinator: students' browsers run matching
+    function noCoords() { return COORDS().get(myCollege(), []).size() == 0 && !hasStaff(); }
+    function me() { return request.auth.uid; }
+    function mine() { return signedIn() && resource.data.college == myCollege(); }         // existing doc is my college
+    function newMine() { return signedIn() && request.resource.data.college == myCollege(); } // new/updated doc is my college
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function adds(field) {   // the list `field` gains exactly me
+      return request.resource.data[field].size() == resource.data[field].size() + 1
+        && request.resource.data[field].hasAll(resource.data[field]) && me() in request.resource.data[field];
+    }
+    function drops(field) {  // the list `field` loses exactly me
+      return request.resource.data[field].size() == resource.data[field].size() - 1
+        && resource.data[field].hasAll(request.resource.data[field]) && !(me() in request.resource.data[field]);
+    }
+
+    // Team list for this college (extra coordinators and guides)
+    match /staff/{college} {
+      allow read: if signedIn() && college == myCollege();
+      // coordinators manage coordinators; only a guide can change the guides list
+      allow create: if signedIn() && college == myCollege() && request.resource.data.college == college
+        && (isCoord() || isGuide()) && (request.resource.data.get('guides', []).size() == 0 || isGuide());
+      allow update: if signedIn() && college == myCollege() && request.resource.data.college == college
+        && (isCoord() || isGuide()) && (!changed().hasAny(['guides']) || isGuide());
+    }
+
+    // Public part of a student profile: name, branch, semester, subjects
+    match /users/{uid} {
+      allow read: if mine();
+      allow create: if newMine() && me() == uid
+        && request.resource.data.keys().hasOnly(['college', 'name', 'branch', 'sem', 'learn', 'teach', 'helpWith', 'consent', 'consentAt', 'hideFromBoard', 'registeredAt']);
+      allow update: if mine() && newMine() && (
+        (me() == uid && !changed().hasAny(['college', 'creditAdj', 'credits', 'email', 'usn', 'quiz']))
+        || isCoord());
+      allow delete: if mine() && (me() == uid || isCoord());
+    }
+
+    // Private part: email, USN and quiz answers. Only the student and coordinators.
+    match /private/{uid} {
+      allow read: if mine() && (me() == uid || isCoord());
+      allow create: if newMine() && me() == uid && request.resource.data.email == email();
+      allow update: if mine() && newMine() && ((me() == uid && !changed().hasAny(['email', 'college'])) || isCoord());
+      allow delete: if mine() && (me() == uid || isCoord());
+    }
+
+    match /pairs/{id} {
+      allow read: if mine();
+      allow create: if newMine() && (isCoord() || (noCoords() && request.resource.data.status == 'proposed'));
+      allow update: if mine() && newMine() && (isCoord()
+        || (me() in resource.data.members && !changed().hasAny(['members', 'teach', 'kind', 'college'])));
+      allow delete: if mine() && isCoord();
+    }
+
+    // Sessions never contain the check-in code
+    match /sessions/{id} {
+      allow read: if mine();
+      allow create: if newMine() && request.resource.data.teacher == me()
+        && request.resource.data.checkins.size() == 0 && !('code' in request.resource.data);
+      allow update: if mine() && newMine() && (isCoord() || (
+        changed().hasOnly(['checkins']) && me() in resource.data.learners && adds('checkins')
+        && existsAfter(path('proofs', id + '_' + me()))));
+      allow delete: if mine() && (isCoord() || resource.data.teacher == me());
+    }
+
+    // The secret code of a session: only its teacher can read it
+    match /codes/{sid} {
+      allow read: if signedIn() && resource.data.college == myCollege() && (resource.data.teacher == me() || isCoord());
+      allow create: if newMine() && request.resource.data.teacher == me()
+        && getAfter(path('sessions', sid)).data.teacher == me();
+      allow delete: if mine() && (resource.data.teacher == me() || isCoord());
+    }
+
+    // A learner's check-in: accepted only with the right code before it expires
+    match /proofs/{pid} {
+      allow read: if signedIn() && resource.data.uid == me();
+      allow create: if newMine() && request.resource.data.uid == me()
+        && pid == request.resource.data.session + '_' + me()
+        && request.resource.data.code == get(path('codes', request.resource.data.session)).data.code
+        && request.time.toMillis() < get(path('codes', request.resource.data.session)).data.expiresAt
+        && me() in get(path('sessions', request.resource.data.session)).data.learners;
+    }
+
+    match /circles/{id} {
+      allow read: if mine();
+      allow create: if newMine() && request.resource.data.host == me() && request.resource.data.members.size() == 0;
+      allow update: if mine() && newMine() && (isCoord()
+        || (resource.data.host == me() && !changed().hasAny(['host', 'members', 'college']))
+        || (changed().hasOnly(['members']) && me() != resource.data.host
+            && ((adds('members') && request.resource.data.members.size() <= resource.data.seats) || drops('members'))));
+      allow delete: if mine() && (resource.data.host == me() || isCoord());
+    }
+
+    // Who asked an anonymous doubt: only the asker and coordinators can read it
+    function ownsDoubt(id) {
+      return resource.data.author == me()
+        || (resource.data.anon == true && get(path('doubtOwners', id)).data.author == me());
+    }
+    match /doubts/{id} {
+      allow read: if mine();
+      allow create: if newMine() && !('answerCount' in request.resource.data) && (
+        (request.resource.data.anon == false && request.resource.data.author == me())
+        || (request.resource.data.anon == true && request.resource.data.author == null
+            && getAfter(path('doubtOwners', id)).data.author == me()));
+      allow update: if mine() && newMine() && (isCoord() || (ownsDoubt(id)
+        && changed().hasOnly(['helpfulAnswer'])
+        && get(path('answers', request.resource.data.helpfulAnswer)).data.doubtId == id
+        && get(path('answers', request.resource.data.helpfulAnswer)).data.author != me()));
+      allow delete: if mine() && (isCoord() || ownsDoubt(id));
+    }
+    match /doubtOwners/{id} {
+      allow read: if signedIn() && resource.data.college == myCollege() && (resource.data.author == me() || isCoord());
+      allow create: if newMine() && request.resource.data.author == me();
+      allow delete: if mine() && (resource.data.author == me() || isCoord());
+    }
+
+    match /answers/{id} {
+      allow read: if mine();
+      allow create: if newMine() && request.resource.data.author == me()
+        && exists(path('doubts', request.resource.data.doubtId));
+      allow update, delete: if mine() && (resource.data.author == me() || isCoord());
+    }
+
+    // Partner ratings: one per student per pair, only after the pair ended.
+    // Only the guide (and the writer) can read them.
+    match /feedback/{fid} {
+      allow read: if mine() && (isGuide() || resource.data.from == me());
+      allow create: if newMine() && request.resource.data.from == me()
+        && fid == request.resource.data.pairId + '_' + me()
+        && request.resource.data.stars is int && request.resource.data.stars >= 1 && request.resource.data.stars <= 5
+        && me() in get(path('pairs', request.resource.data.pairId)).data.members
+        && get(path('pairs', request.resource.data.pairId)).data.status == 'ended';
+    }
+
+    // Running totals so the team sees only the average rating.
+    // They can only change together with a new, real rating.
+    function newRating() {
+      return !exists(path('feedback', request.resource.data.last))
+        && getAfter(path('feedback', request.resource.data.last)).data.from == me();
+    }
+    match /meta/{id} {
+      allow read: if mine();
+      allow create: if newMine() && id == 'feedback_' + myCollege() && request.resource.data.count == 1
+        && newRating() && request.resource.data.total == getAfter(path('feedback', request.resource.data.last)).data.stars;
+      allow update: if mine() && newMine() && changed().hasOnly(['count', 'total', 'last'])
+        && request.resource.data.count == resource.data.count + 1 && newRating()
+        && request.resource.data.total == resource.data.total + getAfter(path('feedback', request.resource.data.last)).data.stars;
+    }
+
+    // Requests from SkillSwap-password accounts waiting for approval
+    match /requests/{uid} {
+      allow read: if basic() && resource.data.college == myCollege() && (me() == uid || isCoord());
+      allow create: if basic() && me() == uid && request.resource.data.email == email()
+        && request.resource.data.college == myCollege() && request.resource.data.status == 'pending'
+        && studentFormat(email())
+        && request.resource.data.keys().hasOnly(['college', 'email', 'usn', 'name', 'branch', 'sem', 'status', 'createdAt']);
+      allow update: if isCoord() && resource.data.college == myCollege() && request.resource.data.college == myCollege();
+      allow delete: if basic() && resource.data.college == myCollege() && (me() == uid || isCoord());
+    }
+    // Approvals given by coordinators. A staff email can never be approved this way.
+    function isStaffEmail(e) {
+      return e in COORDS().get(myCollege(), []) || e in GUIDES().get(myCollege(), [])
+        || (hasStaff() && (e in staff().get('coordinators', []) || e in staff().get('guides', [])));
+    }
+    match /approved/{uid} {
+      allow read: if basic() && resource.data.college == myCollege() && (me() == uid || isCoord());
+      // by a coordinator, or by the student themself while automatic approval is switched on
+      allow create: if request.resource.data.college == myCollege()
+        && COLLEGES().get(request.resource.data.email.split('@')[1], null) == myCollege()
+        && !isStaffEmail(request.resource.data.email)
+        && studentFormat(request.resource.data.email)
+        && ((isCoord() && request.resource.data.by == email())
+          || (basic() && me() == uid && request.resource.data.email == email() && request.resource.data.by == 'auto'
+              && exists(path('settings', myCollege())) && get(path('settings', myCollege())).data.autoApprove == true));
+      allow delete: if isCoord() && resource.data.college == myCollege();
+    }
+
+    // College settings (automatic approval switch): coordinators change it
+    match /settings/{college} {
+      allow read: if basic() && college == myCollege();
+      allow create, update: if isCoord() && college == myCollege() && request.resource.data.college == college;
+    }
+
+    // Activity log: who did what. Written once, never changed or deleted.
+    match /log/{id} {
+      allow read: if mine() && (isCoord() || isGuide());
+      allow create: if basic() && request.resource.data.college == myCollege() && request.resource.data.at is int
+        && ((isCoord() && request.resource.data.by == email())
+          || (basic() && request.resource.data.by == 'auto' && request.resource.data.action == 'Approved automatically'
+              && request.resource.data.uid == me()
+              && getAfter(path('approved', me())).data.by == 'auto'));
+    }
+
+    // Announcements from coordinators
+    match /notices/{id} {
+      allow read: if mine();
+      allow create: if newMine() && isCoord();
+      allow delete: if mine() && isCoord();
+    }
+  }
+}

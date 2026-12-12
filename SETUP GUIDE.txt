@@ -1,0 +1,153 @@
+SKILLSWAP WEBSITE - SETUP GUIDE
+================================
+
+WHAT'S IN THIS FOLDER
+  index.html                    the website (double-click to open the demo)
+  SkillSwap (single file).html  the same website packed into one file
+  css/style.css                 the glass design
+  js/config.js                  SETTINGS (Firebase, colleges, coordinators) <- edit this
+  js/subjects.js                SUBJECT LIST <- replace with the real list later
+  js/skillswap.js               the app code (no need to edit)
+  firestore.rules               database security rules (paste into Firebase)
+
+
+PART A - DEMO ON YOUR LAPTOP (works right now, no setup)
+---------------------------------------------------------
+1. Unzip the folder.
+2. Double-click index.html. It opens in Chrome or Edge.
+3. Click "Sign in", choose a college (SJBIT and RNSIT have demo students),
+   then pick any demo student. RNSIT students never see SJBIT data, and
+   SJBIT students never see RNSIT data.
+   - In SJBIT, sign in as "Tejas (team / coordinator)" to see the Impact
+     dashboard, run matching, and use Demo tools (+1 day / +7 days) to
+     show the reminders, the 4-week Continue/End vote and auto-closing.
+4. Demo data stays only in that browser. "Reset all demo data" on the
+   coordinator page starts over.
+
+
+PART B - MAKE IT LIVE (one shared website anyone can open)
+-----------------------------------------------------------
+Do this on a laptop. Takes about 1 to 2 hours the first time.
+Use ONE team member's Google account for Firebase and Netlify.
+
+STEP 1 - Create the Firebase project (free)
+  1. Go to console.firebase.google.com and sign in with a Google account.
+  2. Click "Create a project". Name: skillswap-sjbit. Turn OFF Google
+     Analytics. Click Create.
+
+STEP 2 - Create the database
+  1. Left menu: Build > Firestore Database > Create database.
+  2. Location: asia-south1 (Mumbai). Choose "Start in production mode".
+  3. Open the "Rules" tab. Delete everything there, open firestore.rules
+     from this folder in Notepad, copy all of it and paste it in.
+  4. In the pasted rules, replace guide@sjbit.edu.in with Mam's college
+     email, and check the college email domains at the top. Click Publish.
+
+STEP 3 - Register the website with Firebase
+  1. Click the gear icon (top left) > Project settings.
+  2. Under "Your apps", click the </> (Web) icon. Nickname: skillswap-web.
+     Do NOT tick Firebase Hosting. Click Register app.
+  3. You will see a block called firebaseConfig with apiKey, authDomain,
+     projectId, storageBucket, messagingSenderId and appId.
+  4. Open js/config.js in Notepad and copy those six values into the
+     firebase: { ... } section (keep the quotes). Save the file.
+  5. In js/config.js, also replace guide@sjbit.edu.in with Mam's email.
+
+STEP 4 - Turn on Microsoft sign-in
+  In Firebase:
+  1. Build > Authentication > Get started > Sign-in method tab.
+  2. Click "Add new provider" > Microsoft > Enable.
+  3. Copy the callback URL shown at the bottom (it looks like
+     https://skillswap-sjbit.firebaseapp.com/__/auth/handler). Keep this
+     tab open.
+  In Azure (portal.azure.com, your college account, the app you already
+  registered):
+  4. App registrations > your app > Authentication > Add Redirect URI
+     (Web) > paste the callback URL > Save.
+  5. Certificates & secrets > New client secret > Description:
+     firebase, Expires: 24 months > Add. Copy the "Value" column right
+     away (it is hidden later). Note the expiry date.
+  6. Overview > copy the Application (client) ID.
+  Back in Firebase:
+  7. Paste the Application ID and the secret Value into the Microsoft
+     provider form > Save.
+  8. So students of OTHER colleges can use Microsoft sign-in too:
+     Azure > your app > Authentication > Supported accounts > choose
+     "Accounts in any organizational directory (multitenant)" > Save.
+     (Some colleges' IT may ask for approval before their students can
+     sign in this way. They can always use the Google button or the
+     email link instead.)
+
+STEP 4b - Turn on Google sign-in (for colleges that use Google email)
+  1. Authentication > Sign-in method > Add new provider > Google >
+     Enable > choose a support email > Save. Nothing else needed.
+
+STEP 5 - Turn on the backup "email me a sign-in link"
+  1. Authentication > Sign-in method > Add new provider > Email/Password.
+  2. Enable "Email link (passwordless sign-in)". Leave the plain
+     password option OFF. Save.
+
+STEP 6 - Put the site online with Netlify (free)
+  1. Go to app.netlify.com and sign up (GitHub or email).
+  2. "Add new site" > "Deploy manually".
+  3. Drag the whole SkillSwap-Website folder onto the page.
+  4. You get a link like random-name-123.netlify.app. Rename it:
+     Site configuration > Change site name > skillswap-sjbit.
+     Your link is now https://skillswap-sjbit.netlify.app
+
+STEP 7 - Allow your link to sign in
+  1. Firebase > Authentication > Settings > Authorized domains >
+     Add domain > skillswap-sjbit.netlify.app > Add.
+
+STEP 8 - Test
+  1. Open your link on a phone and a laptop. The yellow "Demo mode" bar
+     should be gone.
+  2. Choose SJBIT, sign in with a college account, register.
+  3. A personal Gmail/Outlook account must be refused.
+  4. Choose RNSIT and try an SJBIT account: it must be refused with
+     "you chose RNSIT".
+  5. Team members (the 4 coordinator emails) see a "Coordinator" link.
+  6. Register 3-4 friends, then on the Coordinator page click
+     "Run matching" and check that they get matches.
+
+UPDATING THE SITE LATER
+  Edit the files, then on Netlify open your site > Deploys > drag the
+  folder again. Changes are live in a few seconds.
+
+
+ADDING OR CHANGING COLLEGES
+  1. js/config.js > colleges: add or edit an entry (id, name, short,
+     domains, coordinators, guides).
+  2. firestore.rules > COLLEGES (domain -> id), COORDS and GUIDES: add
+     the same. Publish the rules again.
+  3. CHECK THE DOMAINS: the RNSIT, BNMIT, BMSCE and RVCE email domains
+     are best guesses. Ask a student of each college for their exact
+     college email ending and correct it in both files.
+  4. Colleges with no coordinators still work: matching runs
+     automatically when their students open the site.
+  5. If a college has a different syllabus (autonomous colleges like
+     RVCE and BMSCE), give it its own subject list in js/subjects.js
+     under COLLEGE_SUBJECTS.
+
+ADDING THE REAL SUBJECT LIST
+  Open js/subjects.js. Each line is one subject:
+    { id: "ds", name: "Data Structures", sem: 3, branches: ["CSE"] },
+  - id: short and unique (never change it once students have rated it)
+  - branches: put more than one branch for common subjects
+  Add the branches you need to BRANCHES at the top.
+  Or just send the list to Claude and it will fill this file in.
+
+
+IMPORTANT NOTES
+  - Colleges, domains, coordinators and guides are in BOTH js/config.js
+    and firestore.rules. If you change one, change the other.
+  - Owners: in Azure > your app > Owners, add a second team member, so
+    the app doesn't depend on one student's account.
+  - Free limits: Firebase's free plan allows 50,000 reads a day, far
+    more than a class project needs.
+  - Automatic jobs: reminders, the 14-day auto-close and the 4-week
+    vote are checked whenever someone opens the site, and when a
+    coordinator clicks "Check activity". No paid plan is needed.
+  - Honest limits for your report: a student could share a check-in
+    code over WhatsApp without meeting; anonymous doubts hide the name
+    from students, but the database still stores who asked.

@@ -1,0 +1,2 @@
+# Sign-in pages are passed through to Firebase (needed for phone sign-in)
+/__/auth/*  https://skillswap-sjbit.firebaseapp.com/__/auth/:splat  200
